@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Naruto Hand Sign Detector</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: 'Arial', sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+        
+        .container {
+            background: white;
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            max-width: 900px;
+        }
+        
+        h1 {
+            text-align: center;
+            color: #FF6B35;
+            margin: 0 0 10px 0;
+            font-size: 2em;
+        }
+        
+        .subtitle {
+            text-align: center;
+            color: #666;
+            margin-bottom: 20px;
+        }
+        
+        .video-container {
+            position: relative;
+            display: inline-block;
+            width: 100%;
+        }
+        
+        #videoElement {
+            width: 100%;
+            border-radius: 10px;
+            transform: scaleX(-1);
+        }
+        
+        #canvasElement {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            transform: scaleX(-1);
+        }
+        
+        .jutsu-display {
+            text-align: center;
+            margin-top: 20px;
+            padding: 20px;
+            background: linear-gradient(135deg, #FF6B35 0%, #F7931E 100%);
+            border-radius: 10px;
+            color: white;
+            font-size: 1.5em;
+            font-weight: bold;
+            min-height: 60px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        .instructions {
+            margin-top: 20px;
+            padding: 15px;
+            background: #f5f5f5;
+            border-radius: 10px;
+        }
+        
+        .instructions h3 {
+            margin-top: 0;
+            color: #333;
+        }
+        
+        .instructions ul {
+            margin: 10px 0;
+            padding-left: 20px;
+        }
+        
+        .instructions li {
+            margin: 8px 0;
+            color: #555;
+        }
+        
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #666;
+        }
+        
+        .emoji {
+            font-size: 2em;
+            margin-right: 10px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🍥 Naruto Hand Sign Detector</h1>
+        <p class="subtitle">Perform jutsu with your hands!</p>
+        
+        <div class="video-container">
+            <video id="videoElement" autoplay playsinline></video>
+            <canvas id="canvasElement"></canvas>
+        </div>
+        
+        <div id="jutsuDisplay" class="jutsu-display">
+            <div id="loadingText" class="loading">🔄 Loading MediaPipe Hands...</div>
+        </div>
+        
+        <div class="instructions">
+            <h3>Hand Signs Guide:</h3>
+            <ul>
+                <li><strong>Shadow Clone Jutsu:</strong> Cross index + middle fingers on both hands</li>
+                <li><strong>Fireball Jutsu:</strong> Form a circle with thumbs and index fingers (both hands)</li>
+                <li><strong>Chidori:</strong> Show open palm (all fingers extended)</li>
+                <li><strong>Rasengan:</strong> Make a closed fist</li>
+            </ul>
+        </div>
+    </div>
+
+    <script>
+        const videoElement = document.getElementById('videoElement');
+        const canvasElement = document.getElementById('canvasElement');
+        const canvasCtx = canvasElement.getContext('2d');
+        const jutsuDisplay = document.getElementById('jutsuDisplay');
+        const loadingText = document.getElementById('loadingText');
+        
+        let currentJutsu = null;
+
+        function getFingerStates(landmarks, handedness) {
+            const isRightHand = handedness === 'Right';
+            
+            // Thumb
+            const thumbExtended = isRightHand ? 
+                landmarks[4].x < landmarks[3].x : 
+                landmarks[4].x > landmarks[3].x;
+            
+            // Other fingers
+            const indexExtended = landmarks[8].y < landmarks[6].y;
+            const middleExtended = landmarks[12].y < landmarks[10].y;
+            const ringExtended = landmarks[16].y < landmarks[14].y;
+            const pinkyExtended = landmarks[20].y < landmarks[18].y;
+            
+            return {
+                thumb: thumbExtended,
+                index: indexExtended,
+                middle: middleExtended,
+                ring: ringExtended,
+                pinky: pinkyExtended
+            };
+        }
+
+        function detectShadowClone(handsData) {
+            if (handsData.length !== 2) return false;
+            
+            const hand1 = handsData[0].fingers;
+            const hand2 = handsData[1].fingers;
+            
+            const pattern1 = hand1.index && hand1.middle && !hand1.ring && !hand1.pinky;
+            const pattern2 = hand2.index && hand2.middle && !hand2.ring && !hand2.pinky;
+            
+            return pattern1 && pattern2;
+        }
+
+        function detectFireball(handsData) {
+            if (handsData.length !== 2) return false;
+            
+            const hand1 = handsData[0].fingers;
+            const hand2 = handsData[1].fingers;
+            
+            return hand1.thumb && hand1.index && hand2.thumb && hand2.index &&
+                   !hand1.middle && !hand2.middle;
+        }
+
+        function detectChidori(handsData) {
+            if (handsData.length < 1) return false;
+            
+            for (let hand of handsData) {
+                const fingers = hand.fingers;
+                if (fingers.thumb && fingers.index && fingers.middle && 
+                    fingers.ring && fingers.pinky) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function detectRasengan(handsData) {
+            if (handsData.length < 1) return false;
+            
+            for (let hand of handsData) {
+                const fingers = hand.fingers;
+                if (!fingers.index && !fingers.middle && !fingers.ring && !fingers.pinky) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function detectJutsu(handsData) {
+            if (detectShadowClone(handsData)) {
+                return '⚡ Shadow Clone Jutsu!';
+            } else if (detectFireball(handsData)) {
+                return '🔥 Fireball Jutsu!';
+            } else if (detectChidori(handsData)) {
+                return '⚡ Chidori!';
+            } else if (detectRasengan(handsData)) {
+                return '🌀 Rasengan!';
+            }
+            return 'Make a hand sign...';
+        }
+
+        function onResults(results) {
+            canvasElement.width = videoElement.videoWidth;
+            canvasElement.height = videoElement.videoHeight;
+            
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+            
+            const handsData = [];
+            
+            if (results.multiHandLandmarks && results.multiHandedness) {
+                for (let i = 0; i < results.multiHandLandmarks.length; i++) {
+                    const landmarks = results.multiHandLandmarks[i];
+                    const handedness = results.multiHandedness[i].label;
+                    
+                    // Draw landmarks
+                    drawConnectors(canvasCtx, landmarks, HANDS_CONNECTIONS,
+                                 {color: '#00FF00', lineWidth: 2});
+                    drawLandmarks(canvasCtx, landmarks,
+                                {color: '#FF0000', lineWidth: 1, radius: 3});
+                    
+                    // Get finger states
+                    const fingers = getFingerStates(landmarks, handedness);
+                    handsData.push({ landmarks, handedness, fingers });
+                }
+            }
+            
+            // Detect and display jutsu
+            const jutsu = detectJutsu(handsData);
+            if (jutsu !== currentJutsu) {
+                currentJutsu = jutsu;
+                jutsuDisplay.innerHTML = `<span class="emoji">${getJutsuEmoji(jutsu)}</span>${jutsu}`;
+                
+                // Add animation
+                jutsuDisplay.style.transform = 'scale(1.1)';
+                setTimeout(() => {
+                    jutsuDisplay.style.transform = 'scale(1)';
+                }, 200);
+            }
+            
+            canvasCtx.restore();
+        }
+
+        function getJutsuEmoji(jutsu) {
+            if (jutsu.includes('Shadow Clone')) return '👥';
+            if (jutsu.includes('Fireball')) return '🔥';
+            if (jutsu.includes('Chidori')) return '⚡';
+            if (jutsu.includes('Rasengan')) return '🌀';
+            return '👋';
+        }
+
+        const hands = new Hands({
+            locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+            }
+        });
+
+        hands.setOptions({
+            maxNumHands: 2,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.5
+        });
+
+        hands.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                await hands.send({image: videoElement});
+            },
+            width: 640,
+            height: 480
+        });
+
+        camera.start().then(() => {
+            loadingText.style.display = 'none';
+            jutsuDisplay.innerHTML = '👋 Make a hand sign...';
+        });
+    </script>
+</body>
+</html>
